@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "frameqc"
+version = "0.1.0"
+description = "Frame-level QC sheets for AI-generated video: sample frames, tile them, compare two takes side by side."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["Pillow>=9"]
+
+[project.scripts]
+frameqc = "frameqc.cli:main"
+
+[tool.setuptools]
+packages = ["frameqc"]

@@ -1,0 +1,70 @@
+# frameqc
+
+Frame-level QC sheets for AI-generated video.
+
+AI video generators fail in specific frames: a face drifts at 4s, hands melt
+at 7s, the camera pushes in when it shouldn't. Scrubbing a timeline to find
+those frames is slow. `frameqc` samples frames evenly across a clip and tiles
+them into one labelled contact sheet you can judge at a glance — and can put
+two takes side by side at matched timestamps so you can see exactly which
+take held up.
+
+Built while running a daily AI-video publishing pipeline, where every clip
+gets a frame check before it ships.
+
+## Install
+
+Requires Python 3.9+, Pillow, and `ffmpeg`/`ffprobe` on your PATH.
+
+```bash
+pip install frameqc        # once published
+# or from source:
+git clone <this repo> && cd frameqc && pip install .
+```
+
+## Usage
+
+```bash
+# Contact sheet: 12 frames, 4 columns
+frameqc sheet clip.mp4 -n 12 --cols 4 -o qc.jpg
+
+# Compare two takes side by side at matched relative timestamps
+frameqc compare take-a.mp4 take-b.mp4 -n 6 -o compare.jpg
+
+# Quick probe
+frameqc info clip.mp4
+# clip.mp4: 1080x1920 10.04s 24.00fps
+```
+
+Each frame is labelled with its timestamp, so when you spot a bad frame you
+know exactly where in the clip it lives.
+
+## Python API
+
+```python
+from frameqc.core import contact_sheet, compare_sheet, probe
+
+probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
+contact_sheet("clip.mp4", count=12).save("qc.jpg")
+compare_sheet("a.mp4", "b.mp4").save("compare.jpg")
+```
+
+## How it works
+
+- Frame extraction shells out to `ffmpeg` (accurate seek, one still per
+  timestamp); Pillow only tiles the stills. No video decoding in Python.
+- Timestamps are evenly spaced and inset from both ends, so you don't get
+  black first/last frames.
+- `compare` matches by relative position, so takes of slightly different
+  lengths still line up.
+
+## Roadmap
+
+- Face-crop grid: crop the same region from every sampled frame to check
+  identity drift across a clip.
+- Reference mode: compare a clip against a locked reference image.
+- Batch mode: one sheet per clip in a folder, plus an index page.
+
+## License
+
+MIT
