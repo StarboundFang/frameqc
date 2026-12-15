@@ -9,6 +9,8 @@ them into one labelled contact sheet you can judge at a glance — and can put
 two takes side by side at matched timestamps so you can see exactly which
 take held up.
 
+![Contact sheet demo](docs/demo-sheet.jpg)
+
 Built while running a daily AI-video publishing pipeline, where every clip
 gets a frame check before it ships.
 
