@@ -1,11 +1,11 @@
-"""Command line interface: `frameqc sheet|compare|info`."""
+"""Command line interface: `frameqc sheet|compare|batch|info`."""
 from __future__ import annotations
 
 import argparse
 import sys
 
 from . import __version__
-from .core import compare_sheet, contact_sheet, probe
+from .core import batch_sheets, compare_sheet, contact_sheet, probe
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,6 +32,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--thumb-w", type=int, default=320)
     p.add_argument("-o", "--out", default="qc-compare.jpg")
 
+    p = sub.add_parser("batch", help="one sheet per clip in a folder + index.html")
+    p.add_argument("folder")
+    p.add_argument("-n", "--count", type=int, default=12, help="frames per clip")
+    p.add_argument("--cols", type=int, default=4)
+    p.add_argument("--thumb-w", type=int, default=320)
+    p.add_argument("--recursive", action="store_true", help="include subfolders")
+    p.add_argument("-o", "--out", default="qc-batch", help="output folder")
+
     p = sub.add_parser("info", help="duration, size, fps")
     p.add_argument("video")
 
@@ -44,6 +52,19 @@ def main(argv: list[str] | None = None) -> int:
         contact_sheet(args.video, args.count, args.cols,
                       args.thumb_w).save(args.out, quality=88)
         print(args.out)
+    elif args.cmd == "batch":
+        try:
+            results = batch_sheets(args.folder, args.out, args.count, args.cols,
+                                   args.thumb_w, recursive=args.recursive)
+        except (NotADirectoryError, ValueError) as exc:
+            print(f"frameqc: {exc}", file=sys.stderr)
+            return 2
+        ok = sum(1 for r in results if r.sheet)
+        for r in results:
+            if not r.sheet:
+                print(f"failed: {r.source}: {r.error}", file=sys.stderr)
+        print(f"{ok}/{len(results)} sheets -> {args.out}/index.html")
+        return 0 if ok else 1
     elif args.cmd == "compare":
         compare_sheet(args.video_a, args.video_b, args.count,
                       args.thumb_w).save(args.out, quality=88)

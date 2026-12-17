@@ -33,6 +33,10 @@ frameqc sheet clip.mp4 -n 12 --cols 4 -o qc.jpg
 # Compare two takes side by side at matched relative timestamps
 frameqc compare take-a.mp4 take-b.mp4 -n 6 -o compare.jpg
 
+# Batch: one sheet per clip in a folder, plus index.html to scan them all
+frameqc batch ./takes -n 12 --cols 4 -o qc-batch
+frameqc batch ./takes --recursive -o qc-batch   # include subfolders
+
 # Quick probe
 frameqc info clip.mp4
 # clip.mp4: 1080x1920 10.04s 24.00fps
@@ -44,11 +48,12 @@ know exactly where in the clip it lives.
 ## Python API
 
 ```python
-from frameqc.core import contact_sheet, compare_sheet, probe
+from frameqc.core import batch_sheets, contact_sheet, compare_sheet, probe
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
 compare_sheet("a.mp4", "b.mp4").save("compare.jpg")
+batch_sheets("./takes", "qc-batch", recursive=True)  # sheets + index.html
 ```
 
 ## How it works
@@ -65,7 +70,6 @@ compare_sheet("a.mp4", "b.mp4").save("compare.jpg")
 - Face-crop grid: crop the same region from every sampled frame to check
   identity drift across a clip.
 - Reference mode: compare a clip against a locked reference image.
-- Batch mode: one sheet per clip in a folder, plus an index page.
 
 ## License
 

@@ -116,3 +116,76 @@ def compare_sheet(path_a: str, path_b: str, count: int = 6,
                 frames.append(im.copy())
                 labels.append(f"{tag} {t:.2f}s")
     return _tile(frames, 2, labels)
+
+
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+
+
+@dataclass
+class BatchResult:
+    source: str
+    sheet: str | None
+    error: str | None = None
+
+
+def find_videos(input_dir: str, recursive: bool = False) -> list[str]:
+    """Video files in a folder, sorted by name (case-insensitive extension)."""
+    if not os.path.isdir(input_dir):
+        raise NotADirectoryError(input_dir)
+    found = []
+    if recursive:
+        for root, _dirs, files in os.walk(input_dir):
+            for name in files:
+                if os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS:
+                    found.append(os.path.join(root, name))
+    else:
+        for name in os.listdir(input_dir):
+            path = os.path.join(input_dir, name)
+            if os.path.isfile(path) and os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS:
+                found.append(path)
+    return sorted(found)
+
+
+def batch_sheets(input_dir: str, out_dir: str, count: int = 12, cols: int = 4,
+                 thumb_w: int = 320, recursive: bool = False) -> list[BatchResult]:
+    """One contact sheet per clip in a folder, plus an index.html to scan them.
+
+    A clip that fails to probe/extract is recorded in the results and the
+    index instead of aborting the whole batch. Sheet filenames mirror the
+    relative path (``sub/clip.mp4`` -> ``sub__clip.jpg``) so recursive
+    batches cannot collide.
+    """
+    import html as _html
+
+    videos = find_videos(input_dir, recursive=recursive)
+    if not videos:
+        raise ValueError(f"no video files found in {input_dir}")
+    os.makedirs(out_dir, exist_ok=True)
+    results: list[BatchResult] = []
+    for path in videos:
+        rel = os.path.relpath(path, input_dir)
+        stem = os.path.splitext(rel)[0].replace(os.sep, "__")
+        sheet_name = f"{stem}.jpg"
+        sheet_path = os.path.join(out_dir, sheet_name)
+        try:
+            contact_sheet(path, count=count, cols=cols, thumb_w=thumb_w).save(
+                sheet_path, quality=88)
+            results.append(BatchResult(source=rel, sheet=sheet_name))
+        except Exception as exc:  # keep going: one bad clip must not kill a batch
+            results.append(BatchResult(source=rel, sheet=None, error=str(exc)))
+    rows = []
+    for r in results:
+        if r.sheet:
+            rows.append(
+                f'<figure><figcaption>{_html.escape(r.source)}</figcaption>'
+                f'<img src="{_html.escape(r.sheet)}" loading="lazy"></figure>')
+        else:
+            rows.append(
+                f'<figure><figcaption>{_html.escape(r.source)} — failed: '
+                f'{_html.escape(r.error or "")}</figcaption></figure>')
+    index = ("<!doctype html><meta charset=utf-8><title>frameqc batch</title>"
+             "<style>body{font-family:sans-serif}img{max-width:100%}</style>"
+             "<h1>frameqc batch</h1>" + "\n".join(rows))
+    with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as fh:
+        fh.write(index)
+    return results
