@@ -33,6 +33,11 @@ frameqc sheet clip.mp4 -n 12 --cols 4 -o qc.jpg
 # Compare two takes side by side at matched relative timestamps
 frameqc compare take-a.mp4 take-b.mp4 -n 6 -o compare.jpg
 
+# Reference: locked approved still first, then sampled frames.
+# --crop applies the same relative region to both (face box = drift check)
+frameqc reference clip.mp4 approved.png -n 12 --cols 4 -o qc-ref.jpg
+frameqc reference clip.mp4 approved.png --crop 0.25,0.05,0.5,0.5 -o qc-face.jpg
+
 # Batch: one sheet per clip in a folder, plus index.html to scan them all
 frameqc batch ./takes -n 12 --cols 4 -o qc-batch
 frameqc batch ./takes --recursive -o qc-batch   # include subfolders
@@ -48,12 +53,14 @@ know exactly where in the clip it lives.
 ## Python API
 
 ```python
-from frameqc.core import batch_sheets, contact_sheet, compare_sheet, probe
+from frameqc.core import (batch_sheets, contact_sheet, compare_sheet,
+                          probe, reference_sheet)
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
 compare_sheet("a.mp4", "b.mp4").save("compare.jpg")
 batch_sheets("./takes", "qc-batch", recursive=True)  # sheets + index.html
+reference_sheet("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5)).save("qc-face.jpg")
 ```
 
 ## How it works
@@ -67,9 +74,9 @@ batch_sheets("./takes", "qc-batch", recursive=True)  # sheets + index.html
 
 ## Roadmap
 
-- Face-crop grid: crop the same region from every sampled frame to check
-  identity drift across a clip.
-- Reference mode: compare a clip against a locked reference image.
+- Automatic face detection to place the crop box, instead of a manual
+  relative region.
+- Per-frame similarity score against the reference, flagged on the sheet.
 
 ## License
 

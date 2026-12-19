@@ -62,3 +62,31 @@ def test_batch_empty_folder_raises(tmp_path):
     from frameqc.core import batch_sheets
     with pytest.raises(ValueError):
         batch_sheets(str(tmp_path), str(tmp_path / "out"))
+
+
+def test_parse_crop_spec():
+    import pytest
+    from frameqc.core import parse_crop_spec
+    assert parse_crop_spec("0.25,0.1,0.5,0.5") == (0.25, 0.1, 0.5, 0.5)
+    for bad in ("0.5,0.5,0.6,0.4", "1,2,3", "a,b,c,d", "0,0,0,1"):
+        with pytest.raises(ValueError):
+            parse_crop_spec(bad)
+
+
+def test_reference_sheet_with_crop(tmp_path):
+    from PIL import Image
+    from frameqc.core import apply_relative_crop, reference_sheet
+    clip = str(tmp_path / "clip.mp4")
+    _make_clip(clip)  # 160x284
+    ref_path = str(tmp_path / "ref.png")
+    Image.new("RGB", (200, 200), "red").save(ref_path)
+    # Same relative box from different sizes.
+    assert apply_relative_crop(Image.new("RGB", (200, 100)),
+                               (0.25, 0.1, 0.5, 0.5)).size == (100, 50)
+    sheet = reference_sheet(clip, ref_path, count=6, cols=4, thumb_w=80,
+                            crop=(0.25, 0.1, 0.5, 0.5))
+    # 1 reference + 6 frames = 7 tiles -> 2 rows of 4.
+    assert sheet.width == 4 * 80
+    assert sheet.height > 80
+    # Reference tile (top-left) is the red still, not a video frame.
+    assert sheet.getpixel((40, 20))[0] > 200

@@ -100,6 +100,70 @@ def contact_sheet(path: str, count: int = 12, cols: int = 4,
     return _tile(frames, cols, labels)
 
 
+def parse_crop_spec(spec: str) -> tuple[float, float, float, float]:
+    """Parse ``x,y,w,h`` relative crop (each 0..1, box inside the frame)."""
+    try:
+        values = tuple(float(v) for v in spec.split(","))
+    except ValueError:
+        raise ValueError("crop must be x,y,w,h numbers, e.g. 0.25,0.1,0.5,0.5") from None
+    if len(values) != 4:
+        raise ValueError("crop must be x,y,w,h, e.g. 0.25,0.1,0.5,0.5")
+    x, y, w, h = values
+    if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1
+            and x + w <= 1 and y + h <= 1):
+        raise ValueError("crop box must lie inside the frame (x+w<=1, y+h<=1)")
+    return values  # type: ignore[return-value]
+
+
+def apply_relative_crop(image: Image.Image,
+                        crop: tuple[float, float, float, float]) -> Image.Image:
+    """Crop the same relative region from any image size (face-drift checks)."""
+    x, y, w, h = crop
+    box = (round(x * image.width), round(y * image.height),
+           round((x + w) * image.width), round((y + h) * image.height))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        raise ValueError("crop region is empty at this image size")
+    return image.crop(box)
+
+
+def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
+                    thumb_w: int = 320,
+                    crop: tuple[float, float, float, float] | None = None
+                    ) -> Image.Image:
+    """Locked reference image first, then sampled frames, in one grid.
+
+    Identity/wardrobe drift is easiest to see against the approved still
+    rather than frame-to-frame. ``crop`` (relative x,y,w,h) applies the same
+    region to the reference and every frame — e.g. a face box — so small
+    drift is not lost at thumbnail size.
+    """
+    if cols < 1:
+        raise ValueError("cols must be >= 1")
+    if thumb_w < 1:
+        raise ValueError("thumb_w must be >= 1")
+    info = probe(path)
+    times = sample_times(info.duration, count)
+    frames: list[Image.Image] = []
+    labels = ["reference"]
+    with Image.open(reference) as ref_im:
+        ref = ref_im.convert("RGB")
+    if crop:
+        ref = apply_relative_crop(ref, crop)
+    ref.thumbnail((thumb_w, thumb_w * 4))
+    frames.append(ref.copy())
+    with tempfile.TemporaryDirectory() as td:
+        for i, t in enumerate(times):
+            fp = extract_frame(path, t, os.path.join(td, f"{i}.jpg"))
+            with Image.open(fp) as frame_im:
+                im = frame_im.convert("RGB")
+            if crop:
+                im = apply_relative_crop(im, crop)
+            im.thumbnail((thumb_w, thumb_w * 4))
+            frames.append(im.copy())
+            labels.append(f"{t:.2f}s")
+    return _tile(frames, cols, labels)
+
+
 def compare_sheet(path_a: str, path_b: str, count: int = 6,
                   thumb_w: int = 320) -> Image.Image:
     """Two videos side by side at matched relative timestamps (A left, B right)."""

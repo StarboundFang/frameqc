@@ -1,11 +1,12 @@
-"""Command line interface: `frameqc sheet|compare|batch|info`."""
+"""Command line interface: `frameqc sheet|compare|reference|batch|info`."""
 from __future__ import annotations
 
 import argparse
 import sys
 
 from . import __version__
-from .core import batch_sheets, compare_sheet, contact_sheet, probe
+from .core import (batch_sheets, compare_sheet, contact_sheet,
+                   parse_crop_spec, probe, reference_sheet)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +32,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-n", "--count", type=int, default=6)
     p.add_argument("--thumb-w", type=int, default=320)
     p.add_argument("-o", "--out", default="qc-compare.jpg")
+
+    p = sub.add_parser("reference",
+                       help="locked reference image + sampled frames in one grid")
+    p.add_argument("video")
+    p.add_argument("reference", help="approved still to compare against")
+    p.add_argument("-n", "--count", type=int, default=12, help="frames to sample")
+    p.add_argument("--cols", type=int, default=4)
+    p.add_argument("--thumb-w", type=int, default=320)
+    p.add_argument("--crop", metavar="X,Y,W,H",
+                   help="relative region applied to reference and frames, "
+                        "e.g. 0.25,0.05,0.5,0.5 for a face box")
+    p.add_argument("-o", "--out", default="qc-reference.jpg")
 
     p = sub.add_parser("batch", help="one sheet per clip in a folder + index.html")
     p.add_argument("folder")
@@ -65,6 +78,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"failed: {r.source}: {r.error}", file=sys.stderr)
         print(f"{ok}/{len(results)} sheets -> {args.out}/index.html")
         return 0 if ok else 1
+    elif args.cmd == "reference":
+        try:
+            crop = parse_crop_spec(args.crop) if args.crop else None
+            sheet = reference_sheet(args.video, args.reference, args.count,
+                                    args.cols, args.thumb_w, crop=crop)
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"frameqc: {exc}", file=sys.stderr)
+            return 2
+        sheet.save(args.out, quality=88)
+        print(args.out)
     elif args.cmd == "compare":
         compare_sheet(args.video_a, args.video_b, args.count,
                       args.thumb_w).save(args.out, quality=88)
