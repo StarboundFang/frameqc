@@ -126,31 +126,27 @@ def apply_relative_crop(image: Image.Image,
     return image.crop(box)
 
 
-def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
-                    thumb_w: int = 320,
-                    crop: tuple[float, float, float, float] | None = None
-                    ) -> Image.Image:
-    """Locked reference image first, then sampled frames, in one grid.
+def image_difference(a: Image.Image, b: Image.Image) -> float:
+    """Mean per-pixel difference between two images, 0.0 (same) .. 1.0.
 
-    Identity/wardrobe drift is easiest to see against the approved still
-    rather than frame-to-frame. ``crop`` (relative x,y,w,h) applies the same
-    region to the reference and every frame — e.g. a face box — so small
-    drift is not lost at thumbnail size.
+    Both images are reduced to the same small grayscale grid first, so the
+    score measures overall content/colour drift, not resolution or fine
+    texture. Good enough to rank frames by how far they moved from a
+    reference; it is not a perceptual identity metric.
     """
-    if cols < 1:
-        raise ValueError("cols must be >= 1")
-    if thumb_w < 1:
-        raise ValueError("thumb_w must be >= 1")
+    size = (64, 64)
+    ga = a.convert("L").resize(size)
+    gb = b.convert("L").resize(size)
+    pa, pb = ga.tobytes(), gb.tobytes()
+    return sum(abs(x - y) for x, y in zip(pa, pb)) / (len(pa) * 255)
+
+
+def _sampled_frames(path: str, count: int,
+                    crop: tuple[float, float, float, float] | None = None
+                    ) -> tuple[list[float], list[Image.Image]]:
     info = probe(path)
     times = sample_times(info.duration, count)
     frames: list[Image.Image] = []
-    labels = ["reference"]
-    with Image.open(reference) as ref_im:
-        ref = ref_im.convert("RGB")
-    if crop:
-        ref = apply_relative_crop(ref, crop)
-    ref.thumbnail((thumb_w, thumb_w * 4))
-    frames.append(ref.copy())
     with tempfile.TemporaryDirectory() as td:
         for i, t in enumerate(times):
             fp = extract_frame(path, t, os.path.join(td, f"{i}.jpg"))
@@ -158,9 +154,70 @@ def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
                 im = frame_im.convert("RGB")
             if crop:
                 im = apply_relative_crop(im, crop)
-            im.thumbnail((thumb_w, thumb_w * 4))
             frames.append(im.copy())
-            labels.append(f"{t:.2f}s")
+    return times, frames
+
+
+def reference_scores(path: str, reference: str, count: int = 12,
+                     crop: tuple[float, float, float, float] | None = None
+                     ) -> list[tuple[float, float]]:
+    """(timestamp, difference-vs-reference) for each sampled frame.
+
+    Scores are 0..1 (see :func:`image_difference`); higher means the frame
+    drifted further from the approved still. With ``crop`` set, both the
+    reference and the frames are scored on that region only — e.g. a face
+    box, where a high score is a face-drift alarm.
+    """
+    with Image.open(reference) as ref_im:
+        ref = ref_im.convert("RGB")
+    if crop:
+        ref = apply_relative_crop(ref, crop)
+    times, frames = _sampled_frames(path, count, crop=crop)
+    return [(t, image_difference(ref, im)) for t, im in zip(times, frames)]
+
+
+def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
+                    thumb_w: int = 320,
+                    crop: tuple[float, float, float, float] | None = None,
+                    score: bool = False, flag_threshold: float = 0.35
+                    ) -> Image.Image:
+    """Locked reference image first, then sampled frames, in one grid.
+
+    Identity/wardrobe drift is easiest to see against the approved still
+    rather than frame-to-frame. ``crop`` (relative x,y,w,h) applies the same
+    region to the reference and every frame — e.g. a face box — so small
+    drift is not lost at thumbnail size.
+
+    With ``score=True`` each frame label also carries its difference score
+    against the reference (as a percentage), and frames at or above
+    ``flag_threshold`` are prefixed with ``!`` so drift suspects stand out
+    when scanning the sheet.
+    """
+    if cols < 1:
+        raise ValueError("cols must be >= 1")
+    if thumb_w < 1:
+        raise ValueError("thumb_w must be >= 1")
+    if not 0 < flag_threshold <= 1:
+        raise ValueError("flag_threshold must be in (0, 1]")
+    with Image.open(reference) as ref_im:
+        ref_full = ref_im.convert("RGB")
+    if crop:
+        ref_full = apply_relative_crop(ref_full, crop)
+    times, raw_frames = _sampled_frames(path, count, crop=crop)
+    frames: list[Image.Image] = []
+    labels = ["reference"]
+    ref = ref_full.copy()
+    ref.thumbnail((thumb_w, thumb_w * 4))
+    frames.append(ref.copy())
+    for t, im in zip(times, raw_frames):
+        label = f"{t:.2f}s"
+        if score:
+            diff = image_difference(ref_full, im)
+            flag = "!" if diff >= flag_threshold else ""
+            label = f"{flag}{t:.2f}s d={diff * 100:.0f}%"
+        im.thumbnail((thumb_w, thumb_w * 4))
+        frames.append(im.copy())
+        labels.append(label)
     return _tile(frames, cols, labels)
 
 

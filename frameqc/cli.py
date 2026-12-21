@@ -6,7 +6,7 @@ import sys
 
 from . import __version__
 from .core import (batch_sheets, compare_sheet, contact_sheet,
-                   parse_crop_spec, probe, reference_sheet)
+                   parse_crop_spec, probe, reference_scores, reference_sheet)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--crop", metavar="X,Y,W,H",
                    help="relative region applied to reference and frames, "
                         "e.g. 0.25,0.05,0.5,0.5 for a face box")
+    p.add_argument("--score", action="store_true",
+                   help="label each frame with its difference score vs the "
+                        "reference and print the scores")
+    p.add_argument("--flag-threshold", type=float, default=0.35,
+                   help="score at/above which a frame is flagged with ! "
+                        "(default 0.35)")
     p.add_argument("-o", "--out", default="qc-reference.jpg")
 
     p = sub.add_parser("batch", help="one sheet per clip in a folder + index.html")
@@ -82,12 +88,19 @@ def main(argv: list[str] | None = None) -> int:
         try:
             crop = parse_crop_spec(args.crop) if args.crop else None
             sheet = reference_sheet(args.video, args.reference, args.count,
-                                    args.cols, args.thumb_w, crop=crop)
+                                    args.cols, args.thumb_w, crop=crop,
+                                    score=args.score,
+                                    flag_threshold=args.flag_threshold)
+            scores = (reference_scores(args.video, args.reference, args.count,
+                                       crop=crop) if args.score else [])
         except (ValueError, FileNotFoundError) as exc:
             print(f"frameqc: {exc}", file=sys.stderr)
             return 2
         sheet.save(args.out, quality=88)
         print(args.out)
+        for t, diff in scores:
+            flag = "  <-- flagged" if diff >= args.flag_threshold else ""
+            print(f"  {t:.2f}s  diff={diff * 100:.0f}%{flag}")
     elif args.cmd == "compare":
         compare_sheet(args.video_a, args.video_b, args.count,
                       args.thumb_w).save(args.out, quality=88)

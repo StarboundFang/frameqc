@@ -73,6 +73,38 @@ def test_parse_crop_spec():
             parse_crop_spec(bad)
 
 
+def test_image_difference_bounds():
+    from PIL import Image
+    from frameqc.core import image_difference
+    black = Image.new("RGB", (32, 32), "black")
+    white = Image.new("RGB", (32, 32), "white")
+    assert image_difference(black, black) == 0.0
+    assert image_difference(black, white) == 1.0
+    grey = Image.new("RGB", (32, 32), (128, 128, 128))
+    assert 0.4 < image_difference(black, grey) < 0.6
+
+
+def test_reference_scores_and_scored_sheet(tmp_path):
+    from PIL import Image
+    from frameqc.core import reference_scores, reference_sheet
+    clip = str(tmp_path / "clip.mp4")
+    _make_clip(clip)
+    ref_path = str(tmp_path / "ref.png")
+    Image.new("RGB", (200, 200), "red").save(ref_path)
+    scores = reference_scores(clip, ref_path, count=4)
+    assert len(scores) == 4
+    assert all(0.0 <= s <= 1.0 for _t, s in scores)
+    assert [t for t, _s in scores] == sorted(t for t, _s in scores)
+    # Scored sheet keeps the same geometry as an unscored one.
+    plain = reference_sheet(clip, ref_path, count=4, cols=3, thumb_w=80)
+    scored = reference_sheet(clip, ref_path, count=4, cols=3, thumb_w=80,
+                             score=True, flag_threshold=0.99)
+    assert scored.size == plain.size
+    import pytest
+    with pytest.raises(ValueError):
+        reference_sheet(clip, ref_path, flag_threshold=0)
+
+
 def test_reference_sheet_with_crop(tmp_path):
     from PIL import Image
     from frameqc.core import apply_relative_crop, reference_sheet
