@@ -47,6 +47,15 @@ frameqc reference clip.mp4 approved.png --crop 0.25,0.05,0.5,0.5 \
 #   0.30s  diff=12%
 #   2.51s  diff=41%  <-- flagged
 
+# Face sheet: the face region only, zoomed, across the whole clip.
+# Full-frame sheets shrink the face to a stamp and drift hides; this crops
+# the same relative region from every frame and tiles it large. The default
+# region is a preset for centred portrait framing; override with --crop.
+frameqc faces clip.mp4 -n 12 --cols 4 -o qc-faces.jpg
+# With an approved still, its crop of the same region leads the sheet, and
+# --score labels each frame with its difference vs that reference crop.
+frameqc faces clip.mp4 --reference approved.png --score -o qc-faces.jpg
+
 # Batch: one sheet per clip in a folder, plus index.html to scan them all
 frameqc batch ./takes -n 12 --cols 4 -o qc-batch
 frameqc batch ./takes --recursive -o qc-batch   # include subfolders
@@ -63,7 +72,7 @@ know exactly where in the clip it lives.
 
 ```python
 from frameqc.core import (batch_sheets, contact_sheet, compare_sheet,
-                          probe, reference_scores, reference_sheet)
+                          face_sheet, probe, reference_scores, reference_sheet)
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
@@ -72,6 +81,7 @@ batch_sheets("./takes", "qc-batch", recursive=True)  # sheets + index.html
 reference_sheet("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5)).save("qc-face.jpg")
 reference_scores("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5))
 # [(0.30, 0.12), (2.51, 0.41), ...]  # (timestamp, difference 0..1)
+face_sheet("clip.mp4", reference="approved.png", score=True).save("qc-faces.jpg")
 ```
 
 ## How it works
@@ -85,8 +95,8 @@ reference_scores("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5))
 
 ## Roadmap
 
-- Automatic face detection to place the crop box, instead of a manual
-  relative region.
+- Automatic face detection to place the crop box, instead of the current
+  preset / manual relative region.
 - A perceptual (SSIM-style) score alongside the current mean-difference
   score, which ranks drift but does not judge identity.
 

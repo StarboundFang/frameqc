@@ -105,6 +105,37 @@ def test_reference_scores_and_scored_sheet(tmp_path):
         reference_sheet(clip, ref_path, flag_threshold=0)
 
 
+def test_face_sheet_default_crop_and_reference(tmp_path):
+    import pytest
+    from PIL import Image
+    from frameqc.core import DEFAULT_FACE_CROP, face_sheet
+    # The preset must be a valid in-frame box.
+    x, y, w, h = DEFAULT_FACE_CROP
+    assert 0 <= x < 1 and 0 <= y < 1 and x + w <= 1 and y + h <= 1
+    clip = str(tmp_path / "clip.mp4")
+    _make_clip(clip)  # 160x284 -> face crop is 64x108 px
+    sheet = face_sheet(clip, count=6, cols=3, thumb_w=64)
+    # 6 tiles of the cropped region, not full frames: tile width is the
+    # crop width (64), and rows are shorter than a full-frame sheet's.
+    assert sheet.width == 3 * 64
+    assert sheet.height < 284
+    # With a reference, its crop is tiled first (red still, top-left).
+    ref_path = str(tmp_path / "ref.png")
+    Image.new("RGB", (200, 200), "red").save(ref_path)
+    with_ref = face_sheet(clip, count=6, cols=4, thumb_w=64,
+                          reference=ref_path)
+    assert with_ref.width == 4 * 64          # 1 reference + 6 frames, 2 rows
+    assert with_ref.getpixel((32, 20))[0] > 200
+    # Scored geometry matches unscored; scoring without a reference fails.
+    scored = face_sheet(clip, count=6, cols=4, thumb_w=64,
+                        reference=ref_path, score=True, flag_threshold=0.99)
+    assert scored.size == with_ref.size
+    with pytest.raises(ValueError):
+        face_sheet(clip, score=True)
+    with pytest.raises(ValueError):
+        face_sheet(clip, flag_threshold=0)
+
+
 def test_reference_sheet_with_crop(tmp_path):
     from PIL import Image
     from frameqc.core import apply_relative_crop, reference_sheet

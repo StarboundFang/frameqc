@@ -221,6 +221,64 @@ def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
     return _tile(frames, cols, labels)
 
 
+#: Default face region for portrait/talking-head framing (relative x,y,w,h):
+#: centred horizontally, starting near the top, covering roughly the upper
+#: two fifths of the frame. It is a starting preset, not a detection result —
+#: pass an explicit ``crop`` when the subject is framed differently.
+DEFAULT_FACE_CROP = (0.30, 0.02, 0.40, 0.38)
+
+
+def face_sheet(path: str, count: int = 12, cols: int = 4, thumb_w: int = 480,
+               crop: tuple[float, float, float, float] | None = None,
+               reference: str | None = None,
+               score: bool = False, flag_threshold: float = 0.35
+               ) -> Image.Image:
+    """Zoomed sheet of one face region across the clip, for drift checks.
+
+    A full-frame contact sheet shrinks the face to a postage stamp, so drift
+    (different eyes, melting features, a slowly changing face shape) hides.
+    This crops the same relative region from every sampled frame and tiles
+    the crops at a larger thumbnail width so the face stays readable.
+
+    ``crop`` defaults to :data:`DEFAULT_FACE_CROP`, a preset for centred
+    portrait framing. With ``reference`` (an approved still), its crop of the
+    same region is tiled first, labelled ``reference``; with ``score=True``
+    each frame label also carries its difference score against that
+    reference crop and frames at/above ``flag_threshold`` are flagged.
+    Scoring requires a reference.
+    """
+    if cols < 1:
+        raise ValueError("cols must be >= 1")
+    if thumb_w < 1:
+        raise ValueError("thumb_w must be >= 1")
+    if not 0 < flag_threshold <= 1:
+        raise ValueError("flag_threshold must be in (0, 1]")
+    if score and reference is None:
+        raise ValueError("score=True requires a reference image")
+    region = crop if crop is not None else DEFAULT_FACE_CROP
+    ref_full = None
+    frames: list[Image.Image] = []
+    labels: list[str] = []
+    if reference is not None:
+        with Image.open(reference) as ref_im:
+            ref_full = apply_relative_crop(ref_im.convert("RGB"), region)
+        ref = ref_full.copy()
+        ref.thumbnail((thumb_w, thumb_w * 4))
+        frames.append(ref.copy())
+        labels.append("reference")
+    times, raw_frames = _sampled_frames(path, count, crop=region)
+    for t, im in zip(times, raw_frames):
+        label = f"{t:.2f}s"
+        if score:
+            diff = image_difference(ref_full, im)
+            flag = "!" if diff >= flag_threshold else ""
+            label = f"{flag}{t:.2f}s d={diff * 100:.0f}%"
+        im.thumbnail((thumb_w, thumb_w * 4))
+        frames.append(im.copy())
+        labels.append(label)
+    return _tile(frames, cols, labels)
+
+
 def compare_sheet(path_a: str, path_b: str, count: int = 6,
                   thumb_w: int = 320) -> Image.Image:
     """Two videos side by side at matched relative timestamps (A left, B right)."""

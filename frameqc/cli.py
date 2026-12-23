@@ -5,8 +5,9 @@ import argparse
 import sys
 
 from . import __version__
-from .core import (batch_sheets, compare_sheet, contact_sheet,
-                   parse_crop_spec, probe, reference_scores, reference_sheet)
+from .core import (DEFAULT_FACE_CROP, batch_sheets, compare_sheet,
+                   contact_sheet, face_sheet, parse_crop_spec, probe,
+                   reference_scores, reference_sheet)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,6 +52,26 @@ def main(argv: list[str] | None = None) -> int:
                         "(default 0.35)")
     p.add_argument("-o", "--out", default="qc-reference.jpg")
 
+    p = sub.add_parser("faces",
+                       help="zoomed sheet of the face region across the clip")
+    p.add_argument("video")
+    p.add_argument("--reference", help="approved still; its crop of the same "
+                                       "region is tiled first")
+    p.add_argument("-n", "--count", type=int, default=12, help="frames to sample")
+    p.add_argument("--cols", type=int, default=4)
+    p.add_argument("--thumb-w", type=int, default=480,
+                   help="crop tile width (default 480: faces stay readable)")
+    p.add_argument("--crop", metavar="X,Y,W,H",
+                   help="relative face region; default is a preset for "
+                        "centred portrait framing (0.30,0.02,0.40,0.38)")
+    p.add_argument("--score", action="store_true",
+                   help="with --reference: label each frame with its "
+                        "difference score vs the reference and print them")
+    p.add_argument("--flag-threshold", type=float, default=0.35,
+                   help="score at/above which a frame is flagged with ! "
+                        "(default 0.35)")
+    p.add_argument("-o", "--out", default="qc-faces.jpg")
+
     p = sub.add_parser("batch", help="one sheet per clip in a folder + index.html")
     p.add_argument("folder")
     p.add_argument("-n", "--count", type=int, default=12, help="frames per clip")
@@ -93,6 +114,24 @@ def main(argv: list[str] | None = None) -> int:
                                     flag_threshold=args.flag_threshold)
             scores = (reference_scores(args.video, args.reference, args.count,
                                        crop=crop) if args.score else [])
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"frameqc: {exc}", file=sys.stderr)
+            return 2
+        sheet.save(args.out, quality=88)
+        print(args.out)
+        for t, diff in scores:
+            flag = "  <-- flagged" if diff >= args.flag_threshold else ""
+            print(f"  {t:.2f}s  diff={diff * 100:.0f}%{flag}")
+    elif args.cmd == "faces":
+        try:
+            crop = parse_crop_spec(args.crop) if args.crop else None
+            sheet = face_sheet(args.video, args.count, args.cols, args.thumb_w,
+                               crop=crop, reference=args.reference,
+                               score=args.score,
+                               flag_threshold=args.flag_threshold)
+            scores = (reference_scores(args.video, args.reference, args.count,
+                                       crop=crop or DEFAULT_FACE_CROP)
+                      if args.score else [])
         except (ValueError, FileNotFoundError) as exc:
             print(f"frameqc: {exc}", file=sys.stderr)
             return 2
