@@ -141,6 +141,54 @@ def image_difference(a: Image.Image, b: Image.Image) -> float:
     return sum(abs(x - y) for x, y in zip(pa, pb)) / (len(pa) * 255)
 
 
+def image_ssim(a: Image.Image, b: Image.Image) -> float:
+    """Global SSIM-style structural similarity, 0.0 (unrelated) .. 1.0.
+
+    Both images are reduced to the same small grayscale grid first, then a
+    single-window SSIM is computed from the grid's mean, variance and
+    covariance (standard constants K1=0.01, K2=0.03, L=255). Unlike the
+    mean difference, SSIM punishes structural change — edges and shapes
+    moving — more than a uniform brightness shift, so it ranks face /
+    composition drift differently. It is still a global statistic on a
+    downscaled grid, not a sliding-window perceptual metric and not an
+    identity metric.
+    """
+    size = (64, 64)
+    pa = a.convert("L").resize(size).tobytes()
+    pb = b.convert("L").resize(size).tobytes()
+    n = len(pa)
+    ma = sum(pa) / n
+    mb = sum(pb) / n
+    va = sum((x - ma) ** 2 for x in pa) / n
+    vb = sum((x - mb) ** 2 for x in pb) / n
+    cov = sum((x - ma) * (y - mb) for x, y in zip(pa, pb)) / n
+    c1 = (0.01 * 255) ** 2
+    c2 = (0.03 * 255) ** 2
+    ssim = ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma ** 2 + mb ** 2 + c1) * (va + vb + c2))
+    return max(0.0, min(1.0, ssim))
+
+
+def _score_value(ref: Image.Image, im: Image.Image, metric: str) -> float:
+    if metric == "diff":
+        return image_difference(ref, im)
+    if metric == "ssim":
+        return image_ssim(ref, im)
+    raise ValueError("metric must be 'diff' or 'ssim'")
+
+
+def _drift(value: float, metric: str) -> float:
+    """Drift amount 0..1 for either metric (for ssim, drift = 1 - ssim)."""
+    return value if metric == "diff" else 1.0 - value
+
+
+def _score_label(ref: Image.Image, im: Image.Image, t: float, metric: str,
+                 flag_threshold: float) -> tuple[str, float]:
+    value = _score_value(ref, im, metric)
+    flag = "!" if _drift(value, metric) >= flag_threshold else ""
+    tag = "d" if metric == "diff" else "s"
+    return f"{flag}{t:.2f}s {tag}={value * 100:.0f}%", value
+
+
 def _sampled_frames(path: str, count: int,
                     crop: tuple[float, float, float, float] | None = None
                     ) -> tuple[list[float], list[Image.Image]]:
@@ -159,27 +207,41 @@ def _sampled_frames(path: str, count: int,
 
 
 def reference_scores(path: str, reference: str, count: int = 12,
-                     crop: tuple[float, float, float, float] | None = None
+                     crop: tuple[float, float, float, float] | None = None,
+                     metric: str = "diff"
                      ) -> list[tuple[float, float]]:
-    """(timestamp, difference-vs-reference) for each sampled frame.
+    """(timestamp, score-vs-reference) for each sampled frame.
 
-    Scores are 0..1 (see :func:`image_difference`); higher means the frame
-    drifted further from the approved still. With ``crop`` set, both the
-    reference and the frames are scored on that region only — e.g. a face
-    box, where a high score is a face-drift alarm.
+    With ``metric="diff"`` (default) scores are mean differences 0..1 (see
+    :func:`image_difference`); higher means the frame drifted further from
+    the approved still. With ``metric="ssim"`` scores are structural
+    similarities 0..1 (see :func:`image_ssim`); *lower* means more drift,
+    so drift is ``1 - ssim``. With ``crop`` set, both the reference and the
+    frames are scored on that region only — e.g. a face box, where drift
+    is a face-drift alarm.
     """
+    if metric not in ("diff", "ssim"):
+        raise ValueError("metric must be 'diff' or 'ssim'")
     with Image.open(reference) as ref_im:
         ref = ref_im.convert("RGB")
     if crop:
         ref = apply_relative_crop(ref, crop)
     times, frames = _sampled_frames(path, count, crop=crop)
-    return [(t, image_difference(ref, im)) for t, im in zip(times, frames)]
+    return [(t, _score_value(ref, im, metric)) for t, im in zip(times, frames)]
+
+
+def reference_ssim_scores(path: str, reference: str, count: int = 12,
+                          crop: tuple[float, float, float, float] | None = None
+                          ) -> list[tuple[float, float]]:
+    """(timestamp, SSIM-vs-reference) per sampled frame; 1.0 = identical."""
+    return reference_scores(path, reference, count=count, crop=crop, metric="ssim")
 
 
 def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
                     thumb_w: int = 320,
                     crop: tuple[float, float, float, float] | None = None,
-                    score: bool = False, flag_threshold: float = 0.35
+                    score: bool = False, flag_threshold: float = 0.35,
+                    score_metric: str = "diff"
                     ) -> Image.Image:
     """Locked reference image first, then sampled frames, in one grid.
 
@@ -188,10 +250,12 @@ def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
     region to the reference and every frame — e.g. a face box — so small
     drift is not lost at thumbnail size.
 
-    With ``score=True`` each frame label also carries its difference score
-    against the reference (as a percentage), and frames at or above
+    With ``score=True`` each frame label also carries its score against the
+    reference (as a percentage), and frames whose drift is at or above
     ``flag_threshold`` are prefixed with ``!`` so drift suspects stand out
-    when scanning the sheet.
+    when scanning the sheet. ``score_metric`` is ``"diff"`` (mean difference,
+    label ``d=``) or ``"ssim"`` (structural similarity, label ``s=``; drift
+    is ``1 - ssim`` so the same threshold works for both).
     """
     if cols < 1:
         raise ValueError("cols must be >= 1")
@@ -199,6 +263,8 @@ def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
         raise ValueError("thumb_w must be >= 1")
     if not 0 < flag_threshold <= 1:
         raise ValueError("flag_threshold must be in (0, 1]")
+    if score_metric not in ("diff", "ssim"):
+        raise ValueError("score_metric must be 'diff' or 'ssim'")
     with Image.open(reference) as ref_im:
         ref_full = ref_im.convert("RGB")
     if crop:
@@ -212,9 +278,8 @@ def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
     for t, im in zip(times, raw_frames):
         label = f"{t:.2f}s"
         if score:
-            diff = image_difference(ref_full, im)
-            flag = "!" if diff >= flag_threshold else ""
-            label = f"{flag}{t:.2f}s d={diff * 100:.0f}%"
+            label, _value = _score_label(ref_full, im, t, score_metric,
+                                         flag_threshold)
         im.thumbnail((thumb_w, thumb_w * 4))
         frames.append(im.copy())
         labels.append(label)
@@ -231,7 +296,8 @@ DEFAULT_FACE_CROP = (0.30, 0.02, 0.40, 0.38)
 def face_sheet(path: str, count: int = 12, cols: int = 4, thumb_w: int = 480,
                crop: tuple[float, float, float, float] | None = None,
                reference: str | None = None,
-               score: bool = False, flag_threshold: float = 0.35
+               score: bool = False, flag_threshold: float = 0.35,
+               score_metric: str = "diff"
                ) -> Image.Image:
     """Zoomed sheet of one face region across the clip, for drift checks.
 
@@ -255,6 +321,8 @@ def face_sheet(path: str, count: int = 12, cols: int = 4, thumb_w: int = 480,
         raise ValueError("flag_threshold must be in (0, 1]")
     if score and reference is None:
         raise ValueError("score=True requires a reference image")
+    if score_metric not in ("diff", "ssim"):
+        raise ValueError("score_metric must be 'diff' or 'ssim'")
     region = crop if crop is not None else DEFAULT_FACE_CROP
     ref_full = None
     frames: list[Image.Image] = []
@@ -270,9 +338,8 @@ def face_sheet(path: str, count: int = 12, cols: int = 4, thumb_w: int = 480,
     for t, im in zip(times, raw_frames):
         label = f"{t:.2f}s"
         if score:
-            diff = image_difference(ref_full, im)
-            flag = "!" if diff >= flag_threshold else ""
-            label = f"{flag}{t:.2f}s d={diff * 100:.0f}%"
+            label, _value = _score_label(ref_full, im, t, score_metric,
+                                         flag_threshold)
         im.thumbnail((thumb_w, thumb_w * 4))
         frames.append(im.copy())
         labels.append(label)

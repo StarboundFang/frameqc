@@ -47,8 +47,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--score", action="store_true",
                    help="label each frame with its difference score vs the "
                         "reference and print the scores")
+    p.add_argument("--metric", choices=["diff", "ssim"], default="diff",
+                   help="scoring metric with --score: diff = mean difference "
+                        "(default), ssim = structural similarity (drift = 1-ssim)")
     p.add_argument("--flag-threshold", type=float, default=0.35,
-                   help="score at/above which a frame is flagged with ! "
+                   help="drift at/above which a frame is flagged with ! "
                         "(default 0.35)")
     p.add_argument("-o", "--out", default="qc-reference.jpg")
 
@@ -67,8 +70,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--score", action="store_true",
                    help="with --reference: label each frame with its "
                         "difference score vs the reference and print them")
+    p.add_argument("--metric", choices=["diff", "ssim"], default="diff",
+                   help="scoring metric with --score: diff (default) or ssim")
     p.add_argument("--flag-threshold", type=float, default=0.35,
-                   help="score at/above which a frame is flagged with ! "
+                   help="drift at/above which a frame is flagged with ! "
                         "(default 0.35)")
     p.add_argument("-o", "--out", default="qc-faces.jpg")
 
@@ -111,35 +116,41 @@ def main(argv: list[str] | None = None) -> int:
             sheet = reference_sheet(args.video, args.reference, args.count,
                                     args.cols, args.thumb_w, crop=crop,
                                     score=args.score,
-                                    flag_threshold=args.flag_threshold)
+                                    flag_threshold=args.flag_threshold,
+                                    score_metric=args.metric)
             scores = (reference_scores(args.video, args.reference, args.count,
-                                       crop=crop) if args.score else [])
-        except (ValueError, FileNotFoundError) as exc:
-            print(f"frameqc: {exc}", file=sys.stderr)
-            return 2
-        sheet.save(args.out, quality=88)
-        print(args.out)
-        for t, diff in scores:
-            flag = "  <-- flagged" if diff >= args.flag_threshold else ""
-            print(f"  {t:.2f}s  diff={diff * 100:.0f}%{flag}")
-    elif args.cmd == "faces":
-        try:
-            crop = parse_crop_spec(args.crop) if args.crop else None
-            sheet = face_sheet(args.video, args.count, args.cols, args.thumb_w,
-                               crop=crop, reference=args.reference,
-                               score=args.score,
-                               flag_threshold=args.flag_threshold)
-            scores = (reference_scores(args.video, args.reference, args.count,
-                                       crop=crop or DEFAULT_FACE_CROP)
+                                       crop=crop, metric=args.metric)
                       if args.score else [])
         except (ValueError, FileNotFoundError) as exc:
             print(f"frameqc: {exc}", file=sys.stderr)
             return 2
         sheet.save(args.out, quality=88)
         print(args.out)
-        for t, diff in scores:
-            flag = "  <-- flagged" if diff >= args.flag_threshold else ""
-            print(f"  {t:.2f}s  diff={diff * 100:.0f}%{flag}")
+        for t, value in scores:
+            drift = value if args.metric == "diff" else 1.0 - value
+            flag = "  <-- flagged" if drift >= args.flag_threshold else ""
+            print(f"  {t:.2f}s  {args.metric}={value * 100:.0f}%{flag}")
+    elif args.cmd == "faces":
+        try:
+            crop = parse_crop_spec(args.crop) if args.crop else None
+            sheet = face_sheet(args.video, args.count, args.cols, args.thumb_w,
+                               crop=crop, reference=args.reference,
+                               score=args.score,
+                               flag_threshold=args.flag_threshold,
+                               score_metric=args.metric)
+            scores = (reference_scores(args.video, args.reference, args.count,
+                                       crop=crop or DEFAULT_FACE_CROP,
+                                       metric=args.metric)
+                      if args.score else [])
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"frameqc: {exc}", file=sys.stderr)
+            return 2
+        sheet.save(args.out, quality=88)
+        print(args.out)
+        for t, value in scores:
+            drift = value if args.metric == "diff" else 1.0 - value
+            flag = "  <-- flagged" if drift >= args.flag_threshold else ""
+            print(f"  {t:.2f}s  {args.metric}={value * 100:.0f}%{flag}")
     elif args.cmd == "compare":
         compare_sheet(args.video_a, args.video_b, args.count,
                       args.thumb_w).save(args.out, quality=88)

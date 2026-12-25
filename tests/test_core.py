@@ -136,6 +136,46 @@ def test_face_sheet_default_crop_and_reference(tmp_path):
         face_sheet(clip, flag_threshold=0)
 
 
+def test_image_ssim_bounds_and_structure():
+    from PIL import Image, ImageDraw
+    from frameqc.core import image_ssim
+    black = Image.new("RGB", (32, 32), "black")
+    white = Image.new("RGB", (32, 32), "white")
+    assert image_ssim(black, black) == 1.0
+    assert image_ssim(black, white) < 0.05
+    # A uniform brightness shift keeps structure: SSIM stays well above
+    # the black-vs-white floor even though the mean difference is large.
+    grey = Image.new("RGB", (32, 32), (128, 128, 128))
+    assert image_ssim(black, grey) > image_ssim(black, white)
+    # Same mean, different structure (half/half vs uniform) scores low.
+    half = Image.new("RGB", (32, 32), "black")
+    ImageDraw.Draw(half).rectangle([16, 0, 31, 31], fill="white")
+    assert image_ssim(half, grey) < 0.5
+
+
+def test_reference_ssim_scores_and_sheet(tmp_path):
+    import pytest
+    from PIL import Image
+    from frameqc.core import reference_scores, reference_sheet, reference_ssim_scores
+    clip = str(tmp_path / "clip.mp4")
+    _make_clip(clip)
+    ref_path = str(tmp_path / "ref.png")
+    Image.new("RGB", (200, 200), "red").save(ref_path)
+    scores = reference_ssim_scores(clip, ref_path, count=4)
+    assert len(scores) == 4
+    assert all(0.0 <= s <= 1.0 for _t, s in scores)
+    assert scores == reference_scores(clip, ref_path, count=4, metric="ssim")
+    with pytest.raises(ValueError):
+        reference_scores(clip, ref_path, metric="nope")
+    plain = reference_sheet(clip, ref_path, count=4, cols=3, thumb_w=80)
+    scored = reference_sheet(clip, ref_path, count=4, cols=3, thumb_w=80,
+                             score=True, score_metric="ssim",
+                             flag_threshold=0.99)
+    assert scored.size == plain.size
+    with pytest.raises(ValueError):
+        reference_sheet(clip, ref_path, score_metric="nope")
+
+
 def test_reference_sheet_with_crop(tmp_path):
     from PIL import Image
     from frameqc.core import apply_relative_crop, reference_sheet

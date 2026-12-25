@@ -56,6 +56,16 @@ frameqc faces clip.mp4 -n 12 --cols 4 -o qc-faces.jpg
 # --score labels each frame with its difference vs that reference crop.
 frameqc faces clip.mp4 --reference approved.png --score -o qc-faces.jpg
 
+# Scoring metric: --metric ssim (reference and faces) uses structural
+# similarity instead of the mean difference. SSIM punishes structural
+# change (edges/shapes moving) more than a uniform brightness shift, so
+# the two metrics rank drift differently — run both when a take is
+# borderline. Labels read s=NN%; drift is 1-ssim, so --flag-threshold
+# means the same thing for both metrics.
+frameqc reference clip.mp4 approved.png --score --metric ssim -o qc-ssim.jpg
+#   0.30s  ssim=98%
+#   2.51s  ssim=41%  <-- flagged (drift 59% >= 35%)
+
 # Batch: one sheet per clip in a folder, plus index.html to scan them all
 frameqc batch ./takes -n 12 --cols 4 -o qc-batch
 frameqc batch ./takes --recursive -o qc-batch   # include subfolders
@@ -72,7 +82,8 @@ know exactly where in the clip it lives.
 
 ```python
 from frameqc.core import (batch_sheets, contact_sheet, compare_sheet,
-                          face_sheet, probe, reference_scores, reference_sheet)
+                          face_sheet, image_ssim, probe, reference_scores,
+                          reference_sheet, reference_ssim_scores)
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
@@ -81,7 +92,10 @@ batch_sheets("./takes", "qc-batch", recursive=True)  # sheets + index.html
 reference_sheet("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5)).save("qc-face.jpg")
 reference_scores("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5))
 # [(0.30, 0.12), (2.51, 0.41), ...]  # (timestamp, difference 0..1)
-face_sheet("clip.mp4", reference="approved.png", score=True).save("qc-faces.jpg")
+reference_ssim_scores("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5))
+# [(0.30, 0.98), (2.51, 0.41), ...]  # (timestamp, SSIM 0..1; 1 = identical)
+face_sheet("clip.mp4", reference="approved.png", score=True,
+           score_metric="ssim").save("qc-faces.jpg")
 ```
 
 ## How it works
@@ -97,8 +111,9 @@ face_sheet("clip.mp4", reference="approved.png", score=True).save("qc-faces.jpg"
 
 - Automatic face detection to place the crop box, instead of the current
   preset / manual relative region.
-- A perceptual (SSIM-style) score alongside the current mean-difference
-  score, which ranks drift but does not judge identity.
+- A sliding-window SSIM / perceptual metric: the current SSIM is a global
+  statistic on a downscaled grid, which ranks drift but does not judge
+  identity.
 
 ## License
 
