@@ -168,12 +168,59 @@ def image_ssim(a: Image.Image, b: Image.Image) -> float:
     return max(0.0, min(1.0, ssim))
 
 
+def _window_ssim(pa: bytes, pb: bytes) -> float:
+    n = len(pa)
+    ma = sum(pa) / n
+    mb = sum(pb) / n
+    va = sum((x - ma) ** 2 for x in pa) / n
+    vb = sum((x - mb) ** 2 for x in pb) / n
+    cov = sum((x - ma) * (y - mb) for x, y in zip(pa, pb)) / n
+    c1 = (0.01 * 255) ** 2
+    c2 = (0.03 * 255) ** 2
+    ssim = ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma ** 2 + mb ** 2 + c1) * (va + vb + c2))
+    return max(0.0, min(1.0, ssim))
+
+
+def image_windowed_ssim(a: Image.Image, b: Image.Image, windows: int = 8) -> float:
+    """Windowed SSIM: mean SSIM over a ``windows`` x ``windows`` grid, 0..1.
+
+    The global :func:`image_ssim` pools the whole frame into one set of
+    statistics, which over-reacts to a local change: one quadrant flipping
+    black-to-white drags the global score to ~0 even though three quarters
+    of the frame are pixel-identical. This splits the same 64x64 grayscale
+    grid into local windows, scores each window with the standard SSIM
+    formula, and returns the mean, so the score tracks the *share* of the
+    frame that held up (that quadrant case scores ~0.75) and frames rank
+    by how much of them drifted. ``windows`` must divide 64 and lie in
+    1..64; ``windows=1`` reproduces the global score. Still a structural
+    statistic on a downscaled grid, not an identity metric.
+    """
+    if windows < 1 or windows > 64 or 64 % windows:
+        raise ValueError("windows must divide 64 and lie in 1..64")
+    size = (64, 64)
+    ga = a.convert("L").resize(size).tobytes()
+    gb = b.convert("L").resize(size).tobytes()
+    cell = 64 // windows
+    scores = []
+    for wy in range(windows):
+        for wx in range(windows):
+            wa, wb = [], []
+            for row in range(wy * cell, (wy + 1) * cell):
+                start = row * 64 + wx * cell
+                wa.extend(ga[start:start + cell])
+                wb.extend(gb[start:start + cell])
+            scores.append(_window_ssim(bytes(wa), bytes(wb)))
+    return sum(scores) / len(scores)
+
+
 def _score_value(ref: Image.Image, im: Image.Image, metric: str) -> float:
     if metric == "diff":
         return image_difference(ref, im)
     if metric == "ssim":
         return image_ssim(ref, im)
-    raise ValueError("metric must be 'diff' or 'ssim'")
+    if metric == "wssim":
+        return image_windowed_ssim(ref, im)
+    raise ValueError("metric must be 'diff', 'ssim' or 'wssim'")
 
 
 def _drift(value: float, metric: str) -> float:
@@ -185,7 +232,7 @@ def _score_label(ref: Image.Image, im: Image.Image, t: float, metric: str,
                  flag_threshold: float) -> tuple[str, float]:
     value = _score_value(ref, im, metric)
     flag = "!" if _drift(value, metric) >= flag_threshold else ""
-    tag = "d" if metric == "diff" else "s"
+    tag = {"diff": "d", "ssim": "s", "wssim": "w"}[metric]
     return f"{flag}{t:.2f}s {tag}={value * 100:.0f}%", value
 
 
@@ -220,8 +267,8 @@ def reference_scores(path: str, reference: str, count: int = 12,
     frames are scored on that region only — e.g. a face box, where drift
     is a face-drift alarm.
     """
-    if metric not in ("diff", "ssim"):
-        raise ValueError("metric must be 'diff' or 'ssim'")
+    if metric not in ("diff", "ssim", "wssim"):
+        raise ValueError("metric must be 'diff', 'ssim' or 'wssim'")
     with Image.open(reference) as ref_im:
         ref = ref_im.convert("RGB")
     if crop:
@@ -235,6 +282,13 @@ def reference_ssim_scores(path: str, reference: str, count: int = 12,
                           ) -> list[tuple[float, float]]:
     """(timestamp, SSIM-vs-reference) per sampled frame; 1.0 = identical."""
     return reference_scores(path, reference, count=count, crop=crop, metric="ssim")
+
+
+def reference_windowed_ssim_scores(path: str, reference: str, count: int = 12,
+                                   crop: tuple[float, float, float, float] | None = None
+                                   ) -> list[tuple[float, float]]:
+    """(timestamp, windowed-SSIM-vs-reference) per sampled frame; 1.0 = identical."""
+    return reference_scores(path, reference, count=count, crop=crop, metric="wssim")
 
 
 def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
@@ -263,8 +317,8 @@ def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
         raise ValueError("thumb_w must be >= 1")
     if not 0 < flag_threshold <= 1:
         raise ValueError("flag_threshold must be in (0, 1]")
-    if score_metric not in ("diff", "ssim"):
-        raise ValueError("score_metric must be 'diff' or 'ssim'")
+    if score_metric not in ("diff", "ssim", "wssim"):
+        raise ValueError("score_metric must be 'diff', 'ssim' or 'wssim'")
     with Image.open(reference) as ref_im:
         ref_full = ref_im.convert("RGB")
     if crop:
@@ -321,8 +375,8 @@ def face_sheet(path: str, count: int = 12, cols: int = 4, thumb_w: int = 480,
         raise ValueError("flag_threshold must be in (0, 1]")
     if score and reference is None:
         raise ValueError("score=True requires a reference image")
-    if score_metric not in ("diff", "ssim"):
-        raise ValueError("score_metric must be 'diff' or 'ssim'")
+    if score_metric not in ("diff", "ssim", "wssim"):
+        raise ValueError("score_metric must be 'diff', 'ssim' or 'wssim'")
     region = crop if crop is not None else DEFAULT_FACE_CROP
     ref_full = None
     frames: list[Image.Image] = []

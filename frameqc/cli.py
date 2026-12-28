@@ -47,9 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--score", action="store_true",
                    help="label each frame with its difference score vs the "
                         "reference and print the scores")
-    p.add_argument("--metric", choices=["diff", "ssim"], default="diff",
+    p.add_argument("--metric", choices=["diff", "ssim", "wssim"], default="diff",
                    help="scoring metric with --score: diff = mean difference "
-                        "(default), ssim = structural similarity (drift = 1-ssim)")
+                        "(default), ssim = structural similarity, wssim = windowed SSIM (drift = 1-score)")
     p.add_argument("--flag-threshold", type=float, default=0.35,
                    help="drift at/above which a frame is flagged with ! "
                         "(default 0.35)")
@@ -70,8 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--score", action="store_true",
                    help="with --reference: label each frame with its "
                         "difference score vs the reference and print them")
-    p.add_argument("--metric", choices=["diff", "ssim"], default="diff",
-                   help="scoring metric with --score: diff (default) or ssim")
+    p.add_argument("--metric", choices=["diff", "ssim", "wssim"], default="diff",
+                   help="scoring metric with --score: diff (default), ssim or wssim")
     p.add_argument("--flag-threshold", type=float, default=0.35,
                    help="drift at/above which a frame is flagged with ! "
                         "(default 0.35)")

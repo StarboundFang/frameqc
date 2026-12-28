@@ -193,3 +193,52 @@ def test_reference_sheet_with_crop(tmp_path):
     assert sheet.height > 80
     # Reference tile (top-left) is the red still, not a video frame.
     assert sheet.getpixel((40, 20))[0] > 200
+
+
+def test_image_windowed_ssim_bounds_and_locality():
+    import pytest
+    from PIL import Image, ImageDraw
+    from frameqc.core import image_ssim, image_windowed_ssim
+    black = Image.new("RGB", (64, 64), "black")
+    white = Image.new("RGB", (64, 64), "white")
+    assert image_windowed_ssim(black, black) == 1.0
+    assert image_windowed_ssim(black, white) < 0.05
+    # windows=1 reproduces the global statistic.
+    grey = Image.new("RGB", (64, 64), (128, 128, 128))
+    assert image_windowed_ssim(black, grey, windows=1) == image_ssim(black, grey)
+    # The global statistic over-reacts to a local change: one flipped
+    # quadrant drags it to ~0 although 3/4 of the frame is identical.
+    # The windowed mean tracks the share that held up (~0.75 here).
+    quadrant = black.copy()
+    ImageDraw.Draw(quadrant).rectangle([0, 0, 31, 31], fill="white")
+    assert image_ssim(black, quadrant) < 0.05
+    assert 0.70 < image_windowed_ssim(black, quadrant) < 0.80
+    # Changing more of the frame lowers the score monotonically.
+    half = black.copy()
+    ImageDraw.Draw(half).rectangle([0, 0, 63, 31], fill="white")
+    assert image_windowed_ssim(black, half) < image_windowed_ssim(black, quadrant)
+    for bad in (0, 3, 65):
+        with pytest.raises(ValueError):
+            image_windowed_ssim(black, white, windows=bad)
+
+
+def test_reference_windowed_ssim_scores_and_sheet(tmp_path):
+    import pytest
+    from PIL import Image
+    from frameqc.core import (reference_scores, reference_sheet,
+                              reference_windowed_ssim_scores)
+    clip = str(tmp_path / "clip.mp4")
+    _make_clip(clip)
+    ref_path = str(tmp_path / "ref.png")
+    Image.new("RGB", (200, 200), "red").save(ref_path)
+    scores = reference_windowed_ssim_scores(clip, ref_path, count=4)
+    assert len(scores) == 4
+    assert all(0.0 <= s <= 1.0 for _t, s in scores)
+    assert scores == reference_scores(clip, ref_path, count=4, metric="wssim")
+    plain = reference_sheet(clip, ref_path, count=4, cols=3, thumb_w=80)
+    scored = reference_sheet(clip, ref_path, count=4, cols=3, thumb_w=80,
+                             score=True, score_metric="wssim",
+                             flag_threshold=0.99)
+    assert scored.size == plain.size
+    with pytest.raises(ValueError):
+        reference_sheet(clip, ref_path, score_metric="nope")

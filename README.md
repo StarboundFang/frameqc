@@ -66,6 +66,13 @@ frameqc reference clip.mp4 approved.png --score --metric ssim -o qc-ssim.jpg
 #   0.30s  ssim=98%
 #   2.51s  ssim=41%  <-- flagged (drift 59% >= 35%)
 
+# --metric wssim is windowed SSIM (8x8 grid, mean of per-window SSIM).
+# Global SSIM pools the whole frame, so one flipped quadrant drags it to
+# ~0 although 3/4 of the frame is identical; the windowed mean tracks the
+# share of the frame that held up (that case scores ~75%), so frames rank
+# by how much of them drifted. Same drift meaning: 1 - score.
+frameqc reference clip.mp4 approved.png --score --metric wssim -o qc-wssim.jpg
+
 # Batch: one sheet per clip in a folder, plus index.html to scan them all
 frameqc batch ./takes -n 12 --cols 4 -o qc-batch
 frameqc batch ./takes --recursive -o qc-batch   # include subfolders
@@ -82,8 +89,9 @@ know exactly where in the clip it lives.
 
 ```python
 from frameqc.core import (batch_sheets, contact_sheet, compare_sheet,
-                          face_sheet, image_ssim, probe, reference_scores,
-                          reference_sheet, reference_ssim_scores)
+                          face_sheet, image_ssim, image_windowed_ssim, probe,
+                          reference_scores, reference_sheet,
+                          reference_ssim_scores, reference_windowed_ssim_scores)
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
@@ -94,6 +102,8 @@ reference_scores("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5))
 # [(0.30, 0.12), (2.51, 0.41), ...]  # (timestamp, difference 0..1)
 reference_ssim_scores("clip.mp4", "approved.png", crop=(0.25, 0.05, 0.5, 0.5))
 # [(0.30, 0.98), (2.51, 0.41), ...]  # (timestamp, SSIM 0..1; 1 = identical)
+reference_windowed_ssim_scores("clip.mp4", "approved.png")
+# [(0.30, 0.98), ...]  # windowed SSIM 0..1: share-of-frame-weighted similarity
 face_sheet("clip.mp4", reference="approved.png", score=True,
            score_metric="ssim").save("qc-faces.jpg")
 ```
@@ -111,8 +121,8 @@ face_sheet("clip.mp4", reference="approved.png", score=True,
 
 - Automatic face detection to place the crop box, instead of the current
   preset / manual relative region.
-- A sliding-window SSIM / perceptual metric: the current SSIM is a global
-  statistic on a downscaled grid, which ranks drift but does not judge
+- A perceptual / identity metric: both SSIM variants are structural
+  statistics on a downscaled grid, which rank drift but do not judge
   identity.
 
 ## License
