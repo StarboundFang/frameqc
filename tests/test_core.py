@@ -242,3 +242,52 @@ def test_reference_windowed_ssim_scores_and_sheet(tmp_path):
     assert scored.size == plain.size
     with pytest.raises(ValueError):
         reference_sheet(clip, ref_path, score_metric="nope")
+
+
+def test_summarize_scores_unifies_metrics():
+    import pytest
+    from frameqc.core import summarize_scores
+    # diff: score IS drift. Two of three frames at/above 0.35.
+    rep = summarize_scores([(0.3, 0.10), (1.0, 0.40), (2.0, 0.90)],
+                           metric="diff", flag_threshold=0.35)
+    assert rep["count"] == 3 and rep["passed"] is False
+    assert rep["flagged_times"] == [1.0, 2.0]
+    assert rep["max_drift"] == 0.90 and rep["worst_time"] == 2.0
+    assert abs(rep["mean_drift"] - (0.10 + 0.40 + 0.90) / 3) < 1e-6
+    # ssim: drift = 1 - score, so a high score is a PASS.
+    rep2 = summarize_scores([(0.3, 0.98), (1.0, 0.97)], metric="ssim",
+                            flag_threshold=0.35)
+    assert rep2["passed"] is True and rep2["flagged_count"] == 0
+    assert rep2["max_drift"] == 0.03
+    with pytest.raises(ValueError):
+        summarize_scores([], metric="diff")
+    with pytest.raises(ValueError):
+        summarize_scores([(0.0, 0.1)], metric="nope")
+    with pytest.raises(ValueError):
+        summarize_scores([(0.0, 0.1)], flag_threshold=0)
+
+
+def test_qc_report_and_cli_json(tmp_path):
+    import json
+    from PIL import Image
+    from frameqc.cli import main
+    from frameqc.core import qc_report
+    clip = str(tmp_path / "clip.mp4")
+    _make_clip(clip)
+    ref_path = str(tmp_path / "ref.png")
+    Image.new("RGB", (200, 200), "red").save(ref_path)
+    report = qc_report(clip, ref_path, count=4)
+    assert report["width"] == 160 and report["height"] == 284
+    assert report["count"] == 4 and len(report["frames"]) == 4
+    assert set(report) >= {"passed", "mean_drift", "max_drift", "worst_time",
+                           "flagged_times", "duration", "fps", "crop"}
+    # CLI writes parseable JSON and its exit code follows the verdict:
+    # threshold 1.0 can only flag a fully inverted frame, so this passes.
+    out = tmp_path / "report.json"
+    assert main(["report", clip, ref_path, "-n", "4",
+                 "--flag-threshold", "1.0", "-o", str(out)]) == 0
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["passed"] is True and saved["count"] == 4
+    # A near-zero threshold flags everything -> exit 1.
+    assert main(["report", clip, ref_path, "-n", "4",
+                 "--flag-threshold", "0.01", "-o", str(out)]) == 1

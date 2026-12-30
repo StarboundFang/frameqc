@@ -73,6 +73,14 @@ frameqc reference clip.mp4 approved.png --score --metric ssim -o qc-ssim.jpg
 # by how much of them drifted. Same drift meaning: 1 - score.
 frameqc reference clip.mp4 approved.png --score --metric wssim -o qc-wssim.jpg
 
+# Report: machine-readable JSON verdict vs the reference. A pipeline can
+# gate on "passed" instead of eyeballing sheets; exit code is 0 on pass,
+# 1 when any frame is flagged, 2 on bad input.
+frameqc report clip.mp4 approved.png --metric wssim -o qc-report.json
+# FAIL: 3/12 frames flagged, max drift 58% at 4.02s -> qc-report.json
+# {"passed": false, "mean_drift": 0.21, "max_drift": 0.58,
+#  "worst_time": 4.02, "flagged_times": [2.51, 4.02, 6.20], "frames": [...]}
+
 # Batch: one sheet per clip in a folder, plus index.html to scan them all
 frameqc batch ./takes -n 12 --cols 4 -o qc-batch
 frameqc batch ./takes --recursive -o qc-batch   # include subfolders
@@ -90,8 +98,9 @@ know exactly where in the clip it lives.
 ```python
 from frameqc.core import (batch_sheets, contact_sheet, compare_sheet,
                           face_sheet, image_ssim, image_windowed_ssim, probe,
-                          reference_scores, reference_sheet,
-                          reference_ssim_scores, reference_windowed_ssim_scores)
+                          qc_report, reference_scores, reference_sheet,
+                          reference_ssim_scores, reference_windowed_ssim_scores,
+                          summarize_scores)
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
@@ -106,6 +115,9 @@ reference_windowed_ssim_scores("clip.mp4", "approved.png")
 # [(0.30, 0.98), ...]  # windowed SSIM 0..1: share-of-frame-weighted similarity
 face_sheet("clip.mp4", reference="approved.png", score=True,
            score_metric="ssim").save("qc-faces.jpg")
+report = qc_report("clip.mp4", "approved.png", metric="wssim")
+report["passed"]        # False when any frame drifts >= the threshold
+report["flagged_times"] # [2.51, 4.02, ...]  # where to look first
 ```
 
 ## How it works

@@ -291,6 +291,74 @@ def reference_windowed_ssim_scores(path: str, reference: str, count: int = 12,
     return reference_scores(path, reference, count=count, crop=crop, metric="wssim")
 
 
+def summarize_scores(scores: list[tuple[float, float]], metric: str = "diff",
+                     flag_threshold: float = 0.35) -> dict:
+    """Summarize per-frame scores into a JSON-ready QC verdict.
+
+    ``scores`` are ``(timestamp, score)`` pairs as returned by
+    :func:`reference_scores`. Drift is unified across metrics (for the
+    SSIM variants drift is ``1 - score``), so one ``flag_threshold``
+    decides pass/fail for every metric. The result carries the per-frame
+    rows plus the aggregates a pipeline actually gates on: mean and max
+    drift, the worst frame's timestamp, and the flagged timestamps.
+    ``passed`` is True only when no frame is flagged.
+    """
+    if metric not in ("diff", "ssim", "wssim"):
+        raise ValueError("metric must be 'diff', 'ssim' or 'wssim'")
+    if not 0 < flag_threshold <= 1:
+        raise ValueError("flag_threshold must be in (0, 1]")
+    if not scores:
+        raise ValueError("scores must not be empty")
+    frames = []
+    for t, value in scores:
+        drift = _drift(value, metric)
+        frames.append({"time": round(float(t), 3), "score": round(float(value), 6),
+                       "drift": round(float(drift), 6),
+                       "flagged": drift >= flag_threshold})
+    drifts = [f["drift"] for f in frames]
+    worst = max(frames, key=lambda f: f["drift"])
+    flagged = [f for f in frames if f["flagged"]]
+    return {
+        "metric": metric,
+        "flag_threshold": flag_threshold,
+        "count": len(frames),
+        "mean_drift": round(sum(drifts) / len(drifts), 6),
+        "max_drift": worst["drift"],
+        "worst_time": worst["time"],
+        "flagged_count": len(flagged),
+        "flagged_times": [f["time"] for f in flagged],
+        "passed": not flagged,
+        "frames": frames,
+    }
+
+
+def qc_report(path: str, reference: str, count: int = 12,
+              crop: tuple[float, float, float, float] | None = None,
+              metric: str = "diff", flag_threshold: float = 0.35) -> dict:
+    """Full QC report for one clip against an approved reference still.
+
+    Combines :func:`probe` metadata with :func:`summarize_scores` over
+    :func:`reference_scores`, so a publishing pipeline can store one JSON
+    file per take and gate on ``report["passed"]`` instead of parsing
+    sheet labels or console text.
+    """
+    info = probe(path)
+    scores = reference_scores(path, reference, count=count, crop=crop,
+                              metric=metric)
+    report = summarize_scores(scores, metric=metric,
+                              flag_threshold=flag_threshold)
+    report.update({
+        "video": path,
+        "reference": reference,
+        "duration": round(info.duration, 3),
+        "width": info.width,
+        "height": info.height,
+        "fps": round(info.fps, 3),
+        "crop": list(crop) if crop else None,
+    })
+    return report
+
+
 def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
                     thumb_w: int = 320,
                     crop: tuple[float, float, float, float] | None = None,
