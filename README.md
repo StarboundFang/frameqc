@@ -73,6 +73,13 @@ frameqc reference clip.mp4 approved.png --score --metric ssim -o qc-ssim.jpg
 # by how much of them drifted. Same drift meaning: 1 - score.
 frameqc reference clip.mp4 approved.png --score --metric wssim -o qc-wssim.jpg
 
+# Temporal: no reference needed — each sampled frame is scored against
+# the previous sampled frame, so flicker, one-frame flashes and hard
+# jumps spike at the frame where they happen. Same JSON shape and exit
+# codes as `report` (0 pass / 1 flagged / 2 bad input).
+frameqc temporal clip.mp4 --metric diff -o qc-temporal.json
+# FAIL: 1/12 frames flagged, max jump 97% at 5.03s -> qc-temporal.json
+
 # Report: machine-readable JSON verdict vs the reference. A pipeline can
 # gate on "passed" instead of eyeballing sheets; exit code is 0 on pass,
 # 1 when any frame is flagged, 2 on bad input.
@@ -100,7 +107,8 @@ from frameqc.core import (batch_sheets, contact_sheet, compare_sheet,
                           face_sheet, image_ssim, image_windowed_ssim, probe,
                           qc_report, reference_scores, reference_sheet,
                           reference_ssim_scores, reference_windowed_ssim_scores,
-                          summarize_scores)
+                          summarize_scores, summarize_temporal,
+                          temporal_report, temporal_scores)
 
 probe("clip.mp4")                       # VideoInfo(duration, width, height, fps)
 contact_sheet("clip.mp4", count=12).save("qc.jpg")
@@ -118,6 +126,10 @@ face_sheet("clip.mp4", reference="approved.png", score=True,
 report = qc_report("clip.mp4", "approved.png", metric="wssim")
 report["passed"]        # False when any frame drifts >= the threshold
 report["flagged_times"] # [2.51, 4.02, ...]  # where to look first
+temporal_scores("clip.mp4", count=12)
+# [(0.30, None), (2.51, 0.04), (5.03, 0.97), ...]  # drift vs previous frame
+treport = temporal_report("clip.mp4")
+treport["flagged_times"] # [5.03]  # the jump, no reference still needed
 ```
 
 ## How it works

@@ -359,6 +359,96 @@ def qc_report(path: str, reference: str, count: int = 12,
     return report
 
 
+def temporal_scores(path: str, count: int = 12,
+                    crop: tuple[float, float, float, float] | None = None,
+                    metric: str = "diff"
+                    ) -> list[tuple[float, float | None]]:
+    """(timestamp, drift-vs-previous-sampled-frame) for each sampled frame.
+
+    Reference scoring needs an approved still; many takes have none, yet
+    their worst defect is temporal: flicker, a one-frame flash, a face or
+    background that jumps between frames while each frame alone looks
+    plausible. This scores every sampled frame against the *previous*
+    sampled frame instead, using the same metrics as
+    :func:`reference_scores`, unified to drift (for ``diff`` the score
+    itself, for the SSIM variants ``1 - score``). The first frame has no
+    predecessor, so its drift is ``None``. A smooth clip stays near 0;
+    a hard jump spikes toward 1 at the frame where it happens. Note the
+    sampling interval sets the timescale: drift between samples seconds
+    apart also includes legitimate motion, so compare takes at the same
+    ``count`` and treat the ranking — not an absolute — as the signal.
+    """
+    if metric not in ("diff", "ssim", "wssim"):
+        raise ValueError("metric must be 'diff', 'ssim' or 'wssim'")
+    if count < 2:
+        raise ValueError("count must be >= 2 for temporal scoring")
+    times, frames = _sampled_frames(path, count, crop=crop)
+    out: list[tuple[float, float | None]] = [(times[0], None)]
+    for t, prev, cur in zip(times[1:], frames, frames[1:]):
+        out.append((t, _drift(_score_value(prev, cur, metric), metric)))
+    return out
+
+
+def summarize_temporal(scores: list[tuple[float, float | None]],
+                       flag_threshold: float = 0.35) -> dict:
+    """Summarize :func:`temporal_scores` into a JSON-ready verdict.
+
+    Frames whose drift from their predecessor is at/above
+    ``flag_threshold`` are flagged jumps. ``passed`` is True only when
+    no frame is flagged. The first frame (drift ``None``) is counted in
+    ``count`` but never flagged and excluded from the drift aggregates.
+    """
+    if not 0 < flag_threshold <= 1:
+        raise ValueError("flag_threshold must be in (0, 1]")
+    if len(scores) < 2:
+        raise ValueError("scores must contain at least 2 frames")
+    frames = []
+    for t, drift in scores:
+        frames.append({"time": round(float(t), 3),
+                       "drift": None if drift is None else round(float(drift), 6),
+                       "flagged": drift is not None and drift >= flag_threshold})
+    drifts = [f["drift"] for f in frames if f["drift"] is not None]
+    worst = max((f for f in frames if f["drift"] is not None),
+                key=lambda f: f["drift"])
+    flagged = [f for f in frames if f["flagged"]]
+    return {
+        "flag_threshold": flag_threshold,
+        "count": len(frames),
+        "mean_drift": round(sum(drifts) / len(drifts), 6),
+        "max_drift": worst["drift"],
+        "worst_time": worst["time"],
+        "flagged_count": len(flagged),
+        "flagged_times": [f["time"] for f in flagged],
+        "passed": not flagged,
+        "frames": frames,
+    }
+
+
+def temporal_report(path: str, count: int = 12,
+                    crop: tuple[float, float, float, float] | None = None,
+                    metric: str = "diff", flag_threshold: float = 0.35) -> dict:
+    """Machine-readable temporal QC report for one clip, no reference needed.
+
+    Combines :func:`probe` metadata with :func:`summarize_temporal` over
+    :func:`temporal_scores`, so a pipeline can gate a take on flicker /
+    jump defects (``report["passed"]``) before spending a human review
+    or a reference comparison on it.
+    """
+    info = probe(path)
+    scores = temporal_scores(path, count=count, crop=crop, metric=metric)
+    report = summarize_temporal(scores, flag_threshold=flag_threshold)
+    report.update({
+        "video": path,
+        "metric": metric,
+        "duration": round(info.duration, 3),
+        "width": info.width,
+        "height": info.height,
+        "fps": round(info.fps, 3),
+        "crop": list(crop) if crop else None,
+    })
+    return report
+
+
 def reference_sheet(path: str, reference: str, count: int = 12, cols: int = 4,
                     thumb_w: int = 320,
                     crop: tuple[float, float, float, float] | None = None,

@@ -291,3 +291,74 @@ def test_qc_report_and_cli_json(tmp_path):
     # A near-zero threshold flags everything -> exit 1.
     assert main(["report", clip, ref_path, "-n", "4",
                  "--flag-threshold", "0.01", "-o", str(out)]) == 1
+
+
+def test_summarize_temporal_pure():
+    import pytest
+    from frameqc.core import summarize_temporal
+    rep = summarize_temporal([(0.3, None), (1.0, 0.05), (2.0, 0.80)],
+                             flag_threshold=0.35)
+    assert rep["count"] == 3 and rep["passed"] is False
+    assert rep["flagged_times"] == [2.0]
+    assert rep["max_drift"] == 0.80 and rep["worst_time"] == 2.0
+    assert abs(rep["mean_drift"] - (0.05 + 0.80) / 2) < 1e-6
+    assert rep["frames"][0]["drift"] is None and rep["frames"][0]["flagged"] is False
+    with pytest.raises(ValueError):
+        summarize_temporal([(0.0, None)])
+    with pytest.raises(ValueError):
+        summarize_temporal([(0.0, None), (1.0, 0.1)], flag_threshold=0)
+
+
+def _make_spliced_clip(path):
+    # 1s solid black, then 1s solid white: exactly one hard jump.
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y",
+         "-f", "lavfi", "-i", "color=c=black:size=64x64:duration=1:rate=10",
+         "-f", "lavfi", "-i", "color=c=white:size=64x64:duration=1:rate=10",
+         "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[out]",
+         "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", path],
+        check=True,
+    )
+
+
+def test_temporal_scores_detect_splice(tmp_path):
+    import pytest
+    from frameqc.core import temporal_scores
+    clip = str(tmp_path / "splice.mp4")
+    _make_spliced_clip(clip)
+    scores = temporal_scores(clip, count=8)
+    assert len(scores) == 8 and scores[0][1] is None
+    drifts = [d for _t, d in scores[1:]]
+    assert max(drifts) > 0.9            # the black->white jump
+    assert sum(1 for d in drifts if d > 0.5) == 1  # exactly one jump
+    # SSIM variant unifies to the same drift meaning.
+    ssim_scores = temporal_scores(clip, count=8, metric="ssim")
+    assert max(d for _t, d in ssim_scores[1:]) > 0.9
+    with pytest.raises(ValueError):
+        temporal_scores(clip, count=1)
+    with pytest.raises(ValueError):
+        temporal_scores(clip, metric="nope")
+
+
+def test_temporal_report_and_cli(tmp_path):
+    import json
+    from frameqc.cli import main
+    from frameqc.core import temporal_report
+    clip = str(tmp_path / "splice.mp4")
+    _make_spliced_clip(clip)
+    report = temporal_report(clip, count=8, flag_threshold=0.35)
+    assert report["passed"] is False and report["flagged_count"] == 1
+    assert report["width"] == 64 and "reference" not in report
+    out = tmp_path / "temporal.json"
+    assert main(["temporal", clip, "-n", "8", "-o", str(out)]) == 1
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["flagged_count"] == 1 and saved["count"] == 8
+    # Threshold 1.0 still flags a fully inverted jump (drift >= threshold,
+    # same semantics as summarize_scores); a bad count exits 2.
+    assert main(["temporal", clip, "-n", "8", "--flag-threshold", "1.0",
+                 "-o", str(out)]) == 1
+    assert main(["temporal", clip, "-n", "1", "-o", str(out)]) == 2
+    # A smooth clip passes at the default threshold.
+    smooth = str(tmp_path / "smooth.mp4")
+    _make_clip(smooth)
+    assert temporal_report(smooth, count=6, flag_threshold=0.99)["passed"] is True

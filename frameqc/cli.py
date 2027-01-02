@@ -8,7 +8,8 @@ import sys
 from . import __version__
 from .core import (DEFAULT_FACE_CROP, batch_sheets, compare_sheet,
                    contact_sheet, face_sheet, parse_crop_spec, probe,
-                   qc_report, reference_scores, reference_sheet)
+                   qc_report, reference_scores, reference_sheet,
+                   temporal_report)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -99,10 +100,43 @@ def main(argv: list[str] | None = None) -> int:
                    help="drift at/above which a frame is flagged (default 0.35)")
     p.add_argument("-o", "--out", help="write JSON here instead of stdout")
 
+    p = sub.add_parser("temporal",
+                       help="JSON flicker/jump report vs the previous sampled "
+                            "frame (no reference needed); exit 1 when flagged")
+    p.add_argument("video")
+    p.add_argument("-n", "--count", type=int, default=12, help="frames to sample")
+    p.add_argument("--crop", metavar="X,Y,W,H",
+                   help="relative region applied to every frame")
+    p.add_argument("--metric", choices=["diff", "ssim", "wssim"], default="diff")
+    p.add_argument("--flag-threshold", type=float, default=0.35,
+                   help="drift vs previous frame at/above which a frame is "
+                        "flagged (default 0.35)")
+    p.add_argument("-o", "--out", help="write JSON here instead of stdout")
+
     p = sub.add_parser("info", help="duration, size, fps")
     p.add_argument("video")
 
     args = parser.parse_args(argv)
+    if args.cmd == "temporal":
+        try:
+            crop = parse_crop_spec(args.crop) if args.crop else None
+            report = temporal_report(args.video, args.count, crop=crop,
+                                     metric=args.metric,
+                                     flag_threshold=args.flag_threshold)
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"frameqc: {exc}", file=sys.stderr)
+            return 2
+        text = json.dumps(report, indent=2)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+            verdict = "PASS" if report["passed"] else "FAIL"
+            print(f"{verdict}: {report['flagged_count']}/{report['count']} "
+                  f"frames flagged, max jump {report['max_drift'] * 100:.0f}% "
+                  f"at {report['worst_time']:.2f}s -> {args.out}")
+        else:
+            print(text)
+        return 0 if report["passed"] else 1
     if args.cmd == "report":
         try:
             crop = parse_crop_spec(args.crop) if args.crop else None
